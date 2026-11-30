@@ -7,11 +7,12 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.TextView
+import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -232,6 +233,7 @@ class SendspinPlayerStyleTest {
 
     @Test
     fun `clicking playlist button opens current playlist track detail and highlights active song`() {
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
         PlaylistStore.update(null)
         PlaylistStore.markActivePlaylist(null)
         val catalog = PlaylistCatalog.parse(
@@ -277,8 +279,8 @@ class SendspinPlayerStyleTest {
         assertTrue("Playing track 02 should highlight with 正在播放 badge: $rows", rows.any { it.contains("02. 晴天") && it.contains("正在播放") })
         val firstTrackIndex = dialog.itemViews.indexOfFirst { collectAllTexts(it).any { text -> text.contains("01. 稻香") } }
         val playingTrackIndex = dialog.itemViews.indexOfFirst { collectAllTexts(it).any { text -> text.contains("02. 晴天") } }
-        assertTrue("First track must be the D-pad entry point", dialog.initialFocusView === dialog.itemViews[firstTrackIndex])
-        assertNotSame("Playing badge must not steal the D-pad entry point", dialog.itemViews[playingTrackIndex], dialog.initialFocusView)
+        assertSame("First track must own focus after opening the playlist", dialog.itemViews[firstTrackIndex], dialog.currentFocus)
+        assertFalse("Playing badge must not steal the D-pad entry point", dialog.itemViews[playingTrackIndex].hasFocus())
 
         // Clicking 切换其他歌单 switches smoothly to all-playlists dialog; selecting empty-track playlist still opens detail cleanly
         dialog.itemViews[0].performClick()
