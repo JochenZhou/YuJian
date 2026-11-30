@@ -224,15 +224,10 @@ class SendspinPlayerStyleTest {
             ))
         val primary = clazz.getDeclaredField("playPause").apply { isAccessible = true }.get(activity) as android.widget.ImageButton
         val idleControl = clazz.getDeclaredField("previous").apply { isAccessible = true }.get(activity) as android.widget.ImageButton
-        fun centerPixel(button: android.widget.ImageButton): Int {
-            val bitmap = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
-            val drawable = button.background
-            drawable.setBounds(0, 0, 64, 64)
-            drawable.state = intArrayOf(android.R.attr.state_enabled)
-            drawable.draw(android.graphics.Canvas(bitmap))
-            return bitmap.getPixel(32, 32)
-        }
-        assertEquals("Unfocused play/pause should share the neutral transport fill", centerPixel(idleControl), centerPixel(primary))
+        val expected = Color.argb(13, 255, 255, 255)
+        assertEquals(expected, captureControlFill(idleControl.background, android.R.attr.state_enabled))
+        assertEquals("Unfocused play/pause should share the neutral transport fill", expected,
+            captureControlFill(primary.background, android.R.attr.state_enabled))
     }
 
     @Test
