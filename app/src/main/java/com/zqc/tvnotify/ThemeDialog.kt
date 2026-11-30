@@ -638,7 +638,8 @@ internal class ThemedDialogBuilder(
         val initial = focusTarget ?: dialog.positiveButton ?: dialog.negativeButton ?: dialog.neutralButton
         dialog.initialFocusView = initial
         initial?.post {
-            if (card.findFocus() == null && !initial.hasFocus()) {
+            // Window attachment may already focus the first action row before this callback.
+            if (!initial.hasFocus() && (explicitFocus != null || card.findFocus() == null)) {
                 initial.requestFocus()
             }
         }

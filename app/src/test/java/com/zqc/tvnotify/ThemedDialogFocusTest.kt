@@ -3,7 +3,9 @@ package com.zqc.tvnotify
 import android.app.Activity
 import android.os.Looper
 import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -30,8 +32,19 @@ class ThemedDialogFocusTest {
         try {
             dialog.show()
             Shadows.shadowOf(Looper.getMainLooper()).idle()
+            val decor = dialog.window!!.decorView
+            assertTrue("Dialog must be attached before checking focus", decor.isAttachedToWindow)
+            assertTrue("Dialog must have a real layout", decor.width > 0 && decor.height > 0)
+            assertFalse("TV focus test must run outside touch mode", decor.isInTouchMode)
             assertSame("Explicit first-track focus must be applied to the shown dialog",
                 dialog.itemViews[2], dialog.currentFocus)
+            assertTrue(dialog.itemViews[2].hasFocus())
+            assertFalse(dialog.itemViews[0].hasFocus())
+            assertFalse(dialog.itemViews[3].hasFocus())
+            dialog.itemViews[3].requestFocus()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            assertSame("Initial focus must not prevent later D-pad movement",
+                dialog.itemViews[3], dialog.currentFocus)
         } finally {
             dialog.dismiss()
             controller.pause().stop().destroy()

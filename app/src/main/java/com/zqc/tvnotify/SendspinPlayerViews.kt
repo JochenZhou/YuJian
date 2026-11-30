@@ -458,7 +458,7 @@ internal class SendspinControlDrawable(
             quiet -> Color.TRANSPARENT
             else -> idleFillColor
         }
-        if (!enabled) paint.color = playerAlpha(paint.color, if (primary) 50 else 5)
+        if (!enabled) paint.color = playerAlpha(paint.color, 5)
         canvas.drawRoundRect(rect, radiusDp * density, radiusDp * density, paint)
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = density * if (focused) 2f else 1f
