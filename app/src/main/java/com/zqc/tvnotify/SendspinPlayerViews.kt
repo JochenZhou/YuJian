@@ -450,8 +450,9 @@ internal class SendspinControlDrawable(
         val inset = density * 1.5f
         rect.set(bounds.left + inset, bounds.top + inset, bounds.right - inset, bounds.bottom - inset)
         paint.style = Paint.Style.FILL
+        // A primary control keeps a brighter rim, but its fill is neutral until it owns focus.
+        // A permanently bright fill reads as "selected" even while another button has focus.
         paint.color = when {
-            primary -> playerBlend(Color.rgb(236, 241, 241), accent, if (pressed) .28f else .08f)
             pressed -> playerAlpha(accent, 42)
             focused -> playerAlpha(accent, 24)
             quiet -> Color.TRANSPARENT
@@ -481,7 +482,7 @@ internal class SendspinIconButton(
     icon: SendspinIcon,
     accent: Int,
     primary: Boolean = false,
-    iconColor: Int = if (primary) Color.rgb(18, 22, 26) else Color.rgb(234, 239, 240),
+    iconColor: Int = Color.rgb(234, 239, 240),
     radiusDp: Float = 100f,
     idleFillColor: Int = Color.argb(13, 255, 255, 255),
     idleStrokeColor: Int = Color.argb(22, 255, 255, 255)

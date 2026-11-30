@@ -281,10 +281,6 @@ class SendspinPlayerStyleTest {
         assertTrue("Playing track 02 should highlight with 正在播放 badge: $rows", rows.any { it.contains("02. 晴天") && it.contains("正在播放") })
         val firstTrackIndex = dialog.itemViews.indexOfFirst { collectAllTexts(it).any { text -> text.contains("01. 稻香") } }
         val playingTrackIndex = dialog.itemViews.indexOfFirst { collectAllTexts(it).any { text -> text.contains("02. 晴天") } }
-        assertTrue("Playlist detail should focus the first track by default", dialog.itemViews[firstTrackIndex].hasFocus())
-        assertFalse("Currently playing marker must not steal initial focus", dialog.itemViews[playingTrackIndex].hasFocus())
-        val firstTrackIndex = dialog.itemViews.indexOfFirst { collectAllTexts(it).any { text -> text.contains("01. 稻香") } }
-        val playingTrackIndex = dialog.itemViews.indexOfFirst { collectAllTexts(it).any { text -> text.contains("02. 晴天") } }
         assertTrue("Entering playlist detail should focus the first track, not the current track", dialog.itemViews[firstTrackIndex].hasFocus())
         assertFalse("Playing badge and initial D-pad focus are independent", dialog.itemViews[playingTrackIndex].hasFocus())
 

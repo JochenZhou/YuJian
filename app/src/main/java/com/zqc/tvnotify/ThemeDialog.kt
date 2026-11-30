@@ -313,7 +313,10 @@ internal data class ThemeDialogPalette(
 internal data class ThemeDialogItem(
     val title: String,
     val subtitle: String? = null,
+    /** Marks the item as the active/current value; also the default focus when nothing is more specific. */
     val selected: Boolean = false,
+    /** Explicit D-pad entry point, independent of [selected] (e.g. first track while another is playing). */
+    val defaultFocused: Boolean = false,
     val leadingIcon: TvIcon? = null,
     val leadingIconColor: Int = Color.TRANSPARENT,
     val leadingBadge: String? = null,
@@ -519,6 +522,8 @@ internal class ThemedDialogBuilder(
 
         // 可聚焦主题列表区
         val builtItemRows = mutableListOf<View>()
+        var explicitFocus: View? = null
+        var selectedFocus: View? = null
         if (items.isNotEmpty()) {
             val listMaxHeight = (context.resources.displayMetrics.heightPixels * 0.54f).toInt().coerceAtLeast(dp(180))
             val listScroll = MaxHeightScrollView(context, listMaxHeight).apply {
@@ -538,16 +543,15 @@ internal class ThemedDialogBuilder(
                 row.id = View.generateViewId()
                 builtItemRows.add(row)
                 dialog.itemViews.add(row)
-                if (item.selected && focusTarget == null) {
-                    focusTarget = row
-                }
+                // An explicit entry point wins over the "current value" marker, which wins over
+                // simply focusing the first row. Selection and focus are separate concepts.
+                if (item.defaultFocused && explicitFocus == null) explicitFocus = row
+                if (item.selected && selectedFocus == null) selectedFocus = row
                 listColumn.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     if (index > 0) topMargin = dp(7)
                 })
             }
-            if (focusTarget == null && builtItemRows.isNotEmpty()) {
-                focusTarget = builtItemRows.first()
-            }
+            focusTarget = explicitFocus ?: selectedFocus ?: builtItemRows.firstOrNull()
             listScroll.addView(listColumn, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             card.addView(listScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }

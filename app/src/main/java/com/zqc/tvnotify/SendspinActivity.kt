@@ -1196,6 +1196,9 @@ class SendspinActivity : Activity() {
                     subtitle = track.artist,
                     trailingBadge = if (isPlayingTrack) "正在播放" else "点播",
                     selected = isPlayingTrack,
+                    // Entering the list should start at the first track; the playing marker stays
+                    // where it belongs without hijacking the D-pad entry point.
+                    defaultFocused = index == 0,
                     dismissOnClick = false
                 ) { dialog ->
                     dialog.dismiss()
