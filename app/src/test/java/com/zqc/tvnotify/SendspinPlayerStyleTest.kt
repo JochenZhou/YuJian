@@ -212,6 +212,29 @@ class SendspinPlayerStyleTest {
     }
 
     @Test
+    fun `play pause idle background is not rendered as a permanently selected primary control`() {
+        val activity = buildPreparedSendspinActivity()
+        val clazz = SendspinActivity::class.java
+        clazz.getDeclaredMethod("render", SendspinRuntime.Status::class.java)
+            .apply { isAccessible = true }
+            .invoke(activity, SendspinRuntime.Status(
+                state = "connected", playing = true,
+                controllerCommands = setOf("pause", "play", "previous", "next"),
+            ))
+        val primary = clazz.getDeclaredField("playPause").apply { isAccessible = true }.get(activity) as android.widget.ImageButton
+        val idleControl = clazz.getDeclaredField("previous").apply { isAccessible = true }.get(activity) as android.widget.ImageButton
+        fun centerPixel(button: android.widget.ImageButton): Int {
+            val bitmap = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+            val drawable = button.background
+            drawable.setBounds(0, 0, 64, 64)
+            drawable.state = intArrayOf(android.R.attr.state_enabled)
+            drawable.draw(android.graphics.Canvas(bitmap))
+            return bitmap.getPixel(32, 32)
+        }
+        assertEquals("Unfocused play/pause should share the neutral transport fill", centerPixel(idleControl), centerPixel(primary))
+    }
+
+    @Test
     fun `clicking playlist button opens current playlist track detail and highlights active song`() {
         PlaylistStore.update(null)
         PlaylistStore.markActivePlaylist(null)
@@ -256,6 +279,10 @@ class SendspinPlayerStyleTest {
         assertTrue("Should offer play full playlist action: $rows", rows.any { it.contains("从头播放整张歌单") })
         assertTrue("Track 01 should appear with 点播 badge: $rows", rows.any { it.contains("01. 稻香") && it.contains("点播") })
         assertTrue("Playing track 02 should highlight with 正在播放 badge: $rows", rows.any { it.contains("02. 晴天") && it.contains("正在播放") })
+        val firstTrackIndex = dialog.itemViews.indexOfFirst { collectAllTexts(it).any { text -> text.contains("01. 稻香") } }
+        val playingTrackIndex = dialog.itemViews.indexOfFirst { collectAllTexts(it).any { text -> text.contains("02. 晴天") } }
+        assertTrue("Entering playlist detail should focus the first track, not the current track", dialog.itemViews[firstTrackIndex].hasFocus())
+        assertFalse("Playing badge and initial D-pad focus are independent", dialog.itemViews[playingTrackIndex].hasFocus())
 
         // Clicking 切换其他歌单 switches smoothly to all-playlists dialog; selecting empty-track playlist still opens detail cleanly
         dialog.itemViews[0].performClick()
