@@ -3,11 +3,15 @@ package com.zqc.tvnotify
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
-import android.view.View
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [23], qualifiers = "w960dp-h540dp-xhdpi")
 class SendspinPlayerFocusTest {
     private fun centerColor(drawable: SendspinControlDrawable, focused: Boolean): Int {
         drawable.setBounds(0, 0, 64, 64)

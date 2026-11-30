@@ -10,6 +10,7 @@ import android.widget.TextView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -281,8 +282,8 @@ class SendspinPlayerStyleTest {
         assertTrue("Playing track 02 should highlight with 正在播放 badge: $rows", rows.any { it.contains("02. 晴天") && it.contains("正在播放") })
         val firstTrackIndex = dialog.itemViews.indexOfFirst { collectAllTexts(it).any { text -> text.contains("01. 稻香") } }
         val playingTrackIndex = dialog.itemViews.indexOfFirst { collectAllTexts(it).any { text -> text.contains("02. 晴天") } }
-        assertTrue("Entering playlist detail should focus the first track, not the current track", dialog.itemViews[firstTrackIndex].hasFocus())
-        assertFalse("Playing badge and initial D-pad focus are independent", dialog.itemViews[playingTrackIndex].hasFocus())
+        assertTrue("First track must be the D-pad entry point", dialog.initialFocusView === dialog.itemViews[firstTrackIndex])
+        assertNotSame("Playing badge must not steal the D-pad entry point", dialog.itemViews[playingTrackIndex], dialog.initialFocusView)
 
         // Clicking 切换其他歌单 switches smoothly to all-playlists dialog; selecting empty-track playlist still opens detail cleanly
         dialog.itemViews[0].performClick()

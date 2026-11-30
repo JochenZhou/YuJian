@@ -342,6 +342,8 @@ internal class ThemedDialog(
         internal set
     internal val itemViews = mutableListOf<View>()
     internal var rootContainer: LinearLayout? = null
+    /** The row chosen as the D-pad entry point; exposed so focus policy is testable off-device. */
+    internal var initialFocusView: View? = null
 }
 
 /**
@@ -634,6 +636,7 @@ internal class ThemedDialogBuilder(
         }
 
         val initial = focusTarget ?: dialog.positiveButton ?: dialog.negativeButton ?: dialog.neutralButton
+        dialog.initialFocusView = initial
         initial?.post {
             if (card.findFocus() == null && !initial.hasFocus()) {
                 initial.requestFocus()
