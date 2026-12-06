@@ -36,10 +36,42 @@ internal class TrackProgressTracker(
     private var latestMetadataTimestampUs: Long? = null
     private var metadataSpeed: Int? = null
     private var groupState: GroupPlaybackState? = null
+    private var repeatMode: String = ""
     private var waitingForResumeAnchor = false
     private var anchorReceivedAfterPause = false
     private var frozenProgressMs = 0L
     private var lastProgressMs = 0L
+
+    fun isRepeatOne(): Boolean = isRepeatOneMode(repeatMode)
+
+    fun setRepeatMode(mode: String?) {
+        repeatMode = mode?.trim().orEmpty()
+    }
+
+    /**
+     * Handles single-track loop restart when a server restarts the audio stream (`stream/end` ->
+     * `stream/start`) after reaching the end of the current track without pushing a fresh `progress=0`
+     * metadata anchor.
+     */
+    fun onStreamRestartedAtEnd(nowUs: Long): Boolean {
+        val current = anchor ?: return false
+        if (current.durationMs <= 5_000L || waitingForResumeAnchor) return false
+        val currentProgress = snapshot(nowUs).progressMs
+        if (currentProgress < current.durationMs - 2_000L) return false
+        val effectiveSpeed = if (current.speed > 0) current.speed else 1000
+        anchor = Anchor(
+            serverTimestampUs = current.serverTimestampUs.coerceAtLeast(1L),
+            progressMs = 0L,
+            durationMs = current.durationMs,
+            speed = effectiveSpeed,
+            localTimestampUs = nowUs,
+            clockLost = false,
+        )
+        metadataSpeed = effectiveSpeed
+        frozenProgressMs = 0L
+        lastProgressMs = 0L
+        return true
+    }
 
     /** Returns false for an out-of-order metadata patch, including its identity fields. */
     fun update(metadata: TrackMetadataMsg?, nowUs: Long): Boolean {
@@ -114,7 +146,14 @@ internal class TrackProgressTracker(
                 if (current.localTimestampUs == null) current.localTimestampUs = mappedTime
                 if (!waitingForResumeAnchor) {
                     speed = current.speed
-                    progress = ClockSync.calculateProgress(current.progressMs, current.localTimestampUs!!, speed, current.durationMs, nowUs)
+                    progress = calculateWrappedProgress(
+                        baseProgressMs = current.progressMs,
+                        baseLocalTimeMicros = current.localTimestampUs!!,
+                        playbackSpeed = speed,
+                        durationMs = current.durationMs,
+                        nowMicros = nowUs,
+                        repeatOne = isRepeatOne(),
+                    )
                 }
             }
         }
@@ -131,6 +170,7 @@ internal class TrackProgressTracker(
     fun reset() {
         clearMetadata()
         groupState = null
+        repeatMode = ""
     }
 
     private fun clearMetadata() {
@@ -148,5 +188,29 @@ internal class TrackProgressTracker(
         anchorReceivedAfterPause = false
         frozenProgressMs = 0L
         lastProgressMs = 0L
+    }
+
+    companion object {
+        fun isRepeatOneMode(mode: String?): Boolean {
+            val normalized = mode?.trim()?.lowercase() ?: return false
+            return normalized == "one" || normalized == "repeat_one" || normalized == "single" || normalized == "track"
+        }
+
+        fun calculateWrappedProgress(
+            baseProgressMs: Long,
+            baseLocalTimeMicros: Long,
+            playbackSpeed: Int,
+            durationMs: Long,
+            nowMicros: Long,
+            repeatOne: Boolean,
+        ): Long {
+            if (repeatOne && durationMs > 0L && playbackSpeed > 0) {
+                val raw = baseProgressMs + (nowMicros - baseLocalTimeMicros) * playbackSpeed / 1_000_000L
+                if (raw >= durationMs) {
+                    return (raw % durationMs).coerceAtLeast(0L)
+                }
+            }
+            return ClockSync.calculateProgress(baseProgressMs, baseLocalTimeMicros, playbackSpeed, durationMs, nowMicros)
+        }
     }
 }

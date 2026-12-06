@@ -86,6 +86,10 @@ class SendspinActivity : Activity() {
     private var seekTargetMs = 0L
     private var seekSentAtUs = 0L
     private var seekSentAnchorUs = 0L
+    private var pendingForcePrevious = false
+    private var pendingForcePreviousTrackKey = ""
+    private var pendingForcePreviousStartMs = 0L
+    private val forcePreviousFallback = Runnable { executePendingForcePrevious() }
     private var currentStatus = SendspinRuntime.Status()
     private var visible = false
     private var destroyed = false
@@ -157,6 +161,7 @@ class SendspinActivity : Activity() {
         main.removeCallbacksAndMessages(null)
         seekPending = false
         awaitingSeek = false
+        cancelPendingForcePrevious()
         cancelArtworkDecode()
         artworkExecutor?.shutdownNow()
         artworkExecutor = null
@@ -371,9 +376,12 @@ class SendspinActivity : Activity() {
         volume = text("100%", 12f, Color.rgb(176, 189, 193)).apply { setSingleLine(true) }
         volumeControl.addView(volume, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(6) })
 
-        previous = iconButton(SendspinIcon.PREVIOUS, "上一首") { send("previous") }
+        previous = iconButton(SendspinIcon.PREVIOUS, "上一首") { requestPreviousTrack() }
         playPause = iconButton(SendspinIcon.PLAY, "播放", primary = true) { togglePlayback() }
-        next = iconButton(SendspinIcon.NEXT, "下一首") { send("next") }
+        next = iconButton(SendspinIcon.NEXT, "下一首") {
+            cancelPendingForcePrevious()
+            send("next")
+        }
 
         playlistLabel = text("列表", 12f, Color.rgb(176, 189, 193)).apply { setSingleLine(true) }
         playlistButton = SendspinFocusPill(this, accent).apply {
@@ -544,9 +552,18 @@ class SendspinActivity : Activity() {
         if (trackChanged) {
             seekPending = false
             awaitingSeek = false
+            cancelPendingForcePrevious()
             cancelArtworkDecode()
         }
         currentStatus = state
+        if (pendingForcePrevious) {
+            val currentKey = trackIdentityKey(state)
+            if (currentKey != pendingForcePreviousTrackKey) {
+                cancelPendingForcePrevious()
+            } else if (pendingForcePreviousStartMs >= 3_000L && projectedPosition(state) < 3_000L) {
+                executePendingForcePrevious()
+            }
+        }
         val connected = state.state == "connected"
         val isPlaying = connected && state.playing
         artworkSwitcher.setPlaying(isPlaying)
@@ -638,12 +655,13 @@ class SendspinActivity : Activity() {
     private fun projectedPosition(state: SendspinRuntime.Status = currentStatus, nowUs: Long = ClockSync.localMicros()): Long {
         val base = state.progressMs.coerceAtLeast(0L)
         if (state.progressUpdatedAtUs == 0L) return if (state.durationMs > 0) base.coerceAtMost(state.durationMs) else base
-        return ClockSync.calculateProgress(
+        return TrackProgressTracker.calculateWrappedProgress(
             baseProgressMs = base,
             baseLocalTimeMicros = state.progressUpdatedAtUs,
             playbackSpeed = if (state.playing && state.state == "connected") state.playbackSpeed else 0,
             durationMs = state.durationMs.coerceAtLeast(0L),
             nowMicros = max(nowUs, state.progressUpdatedAtUs),
+            repeatOne = TrackProgressTracker.isRepeatOneMode(state.repeatMode),
         )
     }
 
@@ -666,6 +684,7 @@ class SendspinActivity : Activity() {
 
     private fun commitSeek() {
         if (!seekPending || awaitingSeek) return
+        cancelPendingForcePrevious()
         if (!progress.isEnabled || seekMaxMs <= 0L) {
             seekPending = false
             updateProgress()
@@ -835,7 +854,55 @@ class SendspinActivity : Activity() {
     }
 
     private fun togglePlayback() {
+        cancelPendingForcePrevious()
         if (!send(if (currentStatus.playing) "pause" else "play")) Toast.makeText(this, "当前无法控制播放", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun trackIdentityKey(state: SendspinRuntime.Status): String {
+        val cleanTitle = state.title.trim()
+        return if (cleanTitle.isEmpty()) "" else "$cleanTitle|${state.artist.trim()}|${state.album.trim()}"
+    }
+
+    /**
+     * Music Assistant restarts the current song from 0:00 when `previous` is sent past the first
+     * few seconds. Send one `previous`, then automatically send the follow-up `previous` if the
+     * server restarts the same track (or hasn't changed tracks within 650 ms), while cancelling
+     * immediately if the first command already switched to the previous track.
+     */
+    private fun requestPreviousTrack() {
+        if (pendingForcePrevious) {
+            cancelPendingForcePrevious()
+            send("previous")
+            return
+        }
+        val elapsedMs = projectedPosition()
+        val key = trackIdentityKey(currentStatus)
+        if (!send("previous")) return
+        if (key.isNotEmpty() && elapsedMs >= 3_000L) {
+            pendingForcePrevious = true
+            pendingForcePreviousTrackKey = key
+            pendingForcePreviousStartMs = elapsedMs
+            main.removeCallbacks(forcePreviousFallback)
+            if (elapsedMs >= 5_000L) {
+                main.postDelayed(forcePreviousFallback, 650L)
+            }
+        }
+    }
+
+    private fun executePendingForcePrevious() {
+        if (!pendingForcePrevious) return
+        val expectedKey = pendingForcePreviousTrackKey
+        cancelPendingForcePrevious()
+        if (!destroyed && expectedKey.isNotEmpty() && trackIdentityKey(currentStatus) == expectedKey) {
+            send("previous")
+        }
+    }
+
+    private fun cancelPendingForcePrevious() {
+        pendingForcePrevious = false
+        pendingForcePreviousTrackKey = ""
+        pendingForcePreviousStartMs = 0L
+        main.removeCallbacks(forcePreviousFallback)
     }
 
     private fun send(command: String): Boolean {
@@ -1183,22 +1250,20 @@ class SendspinActivity : Activity() {
         val hasStrictPlayingTrack = entry.tracks.any {
             it.matchesPlaying(currentStatus.title, currentStatus.artist, requireArtist = true)
         }
+        val playingTrackIndex = entry.tracks.indexOfFirst {
+            it.matchesPlaying(currentStatus.title, currentStatus.artist, requireArtist = hasStrictPlayingTrack)
+        }
         for ((index, track) in entry.tracks.withIndex()) {
             val number = String.format(Locale.ROOT, "%02d", index + 1)
-            val isPlayingTrack = track.matchesPlaying(
-                currentStatus.title,
-                currentStatus.artist,
-                requireArtist = hasStrictPlayingTrack
-            )
+            val isPlayingTrack = index == playingTrackIndex
             items.add(
                 ThemeDialogItem(
                     title = "$number. ${track.name}",
                     subtitle = track.artist,
                     trailingBadge = if (isPlayingTrack) "正在播放" else "点播",
                     selected = isPlayingTrack,
-                    // Entering the list should start at the first track; the playing marker stays
-                    // where it belongs without hijacking the D-pad entry point.
-                    defaultFocused = index == 0,
+                    // 正在播放该歌单内的曲目时直接定位并滚动到当前曲目，否则默认定位到第 1 首。
+                    defaultFocused = if (playingTrackIndex >= 0) isPlayingTrack else index == 0,
                     dismissOnClick = false
                 ) { dialog ->
                     dialog.dismiss()
@@ -1226,6 +1291,7 @@ class SendspinActivity : Activity() {
     }
 
     private fun playPlaylist(entry: PlaylistEntry) {
+        cancelPendingForcePrevious()
         val catalog = PlaylistStore.current()
         if (catalog == null || catalog.callbackUrl.isBlank()) {
             Toast.makeText(this, "播放回调未配置，请先在 HA 侧开启歌单同步", Toast.LENGTH_SHORT).show()
@@ -1250,6 +1316,7 @@ class SendspinActivity : Activity() {
     }
 
     private fun playTrack(entry: PlaylistEntry, track: PlaylistTrack) {
+        cancelPendingForcePrevious()
         val catalog = PlaylistStore.current()
         if (catalog == null || catalog.callbackUrl.isBlank()) {
             Toast.makeText(this, "播放回调未配置，请先在 HA 侧开启歌单同步", Toast.LENGTH_SHORT).show()

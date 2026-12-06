@@ -279,11 +279,35 @@ class SendspinPlayerStyleTest {
         assertTrue("Playing track 02 should highlight with 正在播放 badge: $rows", rows.any { it.contains("02. 晴天") && it.contains("正在播放") })
         val firstTrackIndex = dialog.itemViews.indexOfFirst { collectAllTexts(it).any { text -> text.contains("01. 稻香") } }
         val playingTrackIndex = dialog.itemViews.indexOfFirst { collectAllTexts(it).any { text -> text.contains("02. 晴天") } }
-        assertSame("First track must own focus after opening the playlist", dialog.itemViews[firstTrackIndex], dialog.currentFocus)
-        assertFalse("Playing badge must not steal the D-pad entry point", dialog.itemViews[playingTrackIndex].hasFocus())
+        assertSame("Playing track must own focus when opening its playlist", dialog.itemViews[playingTrackIndex], dialog.currentFocus)
+        assertTrue("Playing track should be focused automatically", dialog.itemViews[playingTrackIndex].hasFocus())
+        assertFalse("First track should not steal focus when track 02 is playing", dialog.itemViews[firstTrackIndex].hasFocus())
 
-        // Clicking 切换其他歌单 switches smoothly to all-playlists dialog; selecting empty-track playlist still opens detail cleanly
-        dialog.itemViews[0].performClick()
+        // Opening a playlist that does NOT contain the currently playing track falls back to the first track
+        val otherPlaylist = PlaylistEntry(
+            id = "library://playlist/9",
+            name = "摇滚合集",
+            trackCount = 2,
+            coverBase64 = null,
+            tracks = listOf(
+                PlaylistTrack("library://track/91", "海阔天空", "Beyond"),
+                PlaylistTrack("library://track/92", "光辉岁月", "Beyond")
+            )
+        )
+        clazz.getDeclaredMethod("showPlaylistDetailDialog", PlaylistEntry::class.java)
+            .apply { isAccessible = true }
+            .invoke(activity, otherPlaylist)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        val otherDialog = clazz.getDeclaredField("playerDialog").apply { isAccessible = true }.get(activity) as ThemedDialog
+        assertTrue(otherDialog.isShowing)
+        val otherFirstTrackIndex = otherDialog.itemViews.indexOfFirst { collectAllTexts(it).any { text -> text.contains("01. 海阔天空") } }
+        assertSame("Non-playing playlist should still default focus to its first track", otherDialog.itemViews[otherFirstTrackIndex], otherDialog.currentFocus)
+
+        // Re-open active playlist and verify switching back to all-playlists dialog
+        assertTrue(playlistButton.performClick())
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        val reopenedDialog = clazz.getDeclaredField("playerDialog").apply { isAccessible = true }.get(activity) as ThemedDialog
+        reopenedDialog.itemViews[0].performClick()
         Shadows.shadowOf(Looper.getMainLooper()).idle()
         val catalogDialog = clazz.getDeclaredField("playerDialog").apply { isAccessible = true }.get(activity) as ThemedDialog
         assertTrue(catalogDialog.isShowing)
@@ -580,6 +604,160 @@ class SendspinPlayerStyleTest {
         val labelRadius = VinylRecordView::class.java.getDeclaredField("labelRadius").apply { isAccessible = true }.getFloat(view)
         assertTrue("Expected larger clean artwork radius ($labelRadius vs $radius)", labelRadius > radius * 0.50f)
         assertTrue(VinylRecordView::class.java.declaredFields.none { it.name == "spindlePaint" })
+    }
+
+    @Test
+    fun `previous button skips past restart-to-zero and cancels follow-up if track already changed`() {
+        val context = RuntimeEnvironment.getApplication()
+        val runtime = SendspinRuntime.init(context)
+        val runtimeClass = SendspinRuntime::class.java
+        val createClient = runtimeClass.getDeclaredMethod("createClient").apply { isAccessible = true }
+        val client = createClient.invoke(runtime) as com.sendspin.protocol.SendSpinClient
+        val sentCommands = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val socket = object : com.sendspin.protocol.SendSpinWebSocket {
+            override fun send(text: String): Boolean {
+                val json = org.json.JSONObject(text)
+                if (json.optString("type") == "client/command") {
+                    sentCommands.add(json.getJSONObject("payload").getJSONObject("controller").optString("command"))
+                }
+                return true
+            }
+            override fun close(code: Int, reason: String?) {}
+        }
+        try {
+            val acceptIncoming = com.sendspin.protocol.SendSpinClient::class.java.declaredMethods
+                .first { it.name == "acceptIncomingConnection" || it.name.startsWith("acceptIncomingConnection\$") }
+                .apply { isAccessible = true }
+            acceptIncoming.invoke(
+                client,
+                socket,
+                com.sendspin.protocol.ServerHello("srv-prev", "MA", 1, listOf("player@v1", "controller@v1", "metadata@v1"))
+            )
+            runtimeClass.getDeclaredField("currentStatus").apply { isAccessible = true }.set(
+                runtime,
+                SendspinRuntime.Status(
+                    state = "connected",
+                    controllerCommands = setOf("previous", "next", "play", "pause")
+                )
+            )
+
+            val activity = buildPreparedSendspinActivity()
+            val clazz = SendspinActivity::class.java
+            clazz.getDeclaredField("runtime").apply { isAccessible = true }.set(activity, runtime)
+            val render = clazz.getDeclaredMethod("render", SendspinRuntime.Status::class.java).apply { isAccessible = true }
+            val previousBtn = clazz.getDeclaredField("previous").apply { isAccessible = true }.get(activity) as View
+            val nowUs = com.sendspin.protocol.ClockSync.localMicros()
+
+            // 1. Mid-song (45s): first click sends "previous", server restarts to 0:00 on same track -> sends follow-up "previous"
+            render.invoke(
+                activity,
+                SendspinRuntime.Status(
+                    state = "connected",
+                    title = "晴天",
+                    artist = "周杰伦",
+                    progressMs = 45_000L,
+                    durationMs = 269_000L,
+                    progressUpdatedAtUs = nowUs,
+                    playbackSpeed = 1000,
+                    playing = true,
+                    controllerCommands = setOf("previous", "next", "play", "pause")
+                )
+            )
+            assertTrue(previousBtn.performClick())
+            assertEquals(listOf("previous"), sentCommands.toList())
+
+            render.invoke(
+                activity,
+                SendspinRuntime.Status(
+                    state = "connected",
+                    title = "晴天",
+                    artist = "周杰伦",
+                    progressMs = 200L,
+                    durationMs = 269_000L,
+                    progressUpdatedAtUs = nowUs + 150_000L,
+                    playbackSpeed = 1000,
+                    playing = true,
+                    controllerCommands = setOf("previous", "next", "play", "pause")
+                )
+            )
+            assertEquals(listOf("previous", "previous"), sentCommands.toList())
+
+            // 2. Mid-song (30s) when server immediately changes track -> cancels pending follow-up (no double-skip)
+            sentCommands.clear()
+            val t2Us = com.sendspin.protocol.ClockSync.localMicros()
+            render.invoke(
+                activity,
+                SendspinRuntime.Status(
+                    state = "connected",
+                    title = "七里香",
+                    artist = "周杰伦",
+                    progressMs = 30_000L,
+                    durationMs = 299_000L,
+                    progressUpdatedAtUs = t2Us,
+                    playbackSpeed = 1000,
+                    playing = true,
+                    controllerCommands = setOf("previous", "next", "play", "pause")
+                )
+            )
+            assertTrue(previousBtn.performClick())
+            assertEquals(listOf("previous"), sentCommands.toList())
+
+            render.invoke(
+                activity,
+                SendspinRuntime.Status(
+                    state = "connected",
+                    title = "稻香",
+                    artist = "周杰伦",
+                    progressMs = 0L,
+                    durationMs = 223_000L,
+                    progressUpdatedAtUs = t2Us + 120_000L,
+                    playbackSpeed = 1000,
+                    playing = true,
+                    controllerCommands = setOf("previous", "next", "play", "pause")
+                )
+            )
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(800L, java.util.concurrent.TimeUnit.MILLISECONDS)
+            assertEquals(listOf("previous"), sentCommands.toList())
+
+            // 3. Beginning of song (1s): sends single "previous" without arming follow-up
+            sentCommands.clear()
+            val t3Us = com.sendspin.protocol.ClockSync.localMicros()
+            render.invoke(
+                activity,
+                SendspinRuntime.Status(
+                    state = "connected",
+                    title = "稻香",
+                    artist = "周杰伦",
+                    progressMs = 1_000L,
+                    durationMs = 223_000L,
+                    progressUpdatedAtUs = t3Us,
+                    playbackSpeed = 1000,
+                    playing = true,
+                    controllerCommands = setOf("previous", "next", "play", "pause")
+                )
+            )
+            assertTrue(previousBtn.performClick())
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(800L, java.util.concurrent.TimeUnit.MILLISECONDS)
+            assertEquals(listOf("previous"), sentCommands.toList())
+
+            // 4. Repeat-one projected position wraps cleanly past track duration
+            val projected = clazz.getDeclaredMethod("projectedPosition", SendspinRuntime.Status::class.java, Long::class.java)
+                .apply { isAccessible = true }
+            val repeatState = SendspinRuntime.Status(
+                state = "connected",
+                title = "晴天",
+                progressMs = 267_000L,
+                durationMs = 269_000L,
+                progressUpdatedAtUs = 1_000_000L,
+                playbackSpeed = 1000,
+                playing = true,
+                repeatMode = "one"
+            )
+            val wrappedMs = projected.invoke(activity, repeatState, 5_000_000L) as Long
+            assertEquals(2_000L, wrappedMs)
+        } finally {
+            SendspinRuntime.shutdown()
+        }
     }
 
     private fun collectEditTexts(view: View): List<EditText> {

@@ -51,6 +51,8 @@ class SendspinRuntime private constructor(private val context: Context) {
         val playbackSpeed: Int = 0,
         /** Group/metadata playback intent for transport controls. */
         val playing: Boolean = false,
+        /** Active repeat mode reported by controller/metadata (e.g. "off", "one", "all"). */
+        val repeatMode: String = "",
         /** Actual audio output state, independent of playback intent and buffering. */
         val outputPlaying: Boolean = false,
         /** App-hidden local suppression, independent of MA group playback and user mute. */
@@ -504,16 +506,25 @@ class SendspinRuntime private constructor(private val context: Context) {
                 }
             }
             launch {
+                var hadStreamFormat = false
                 instance.streamFormat.collectLatest { format ->
                     if (client !== instance) return@collectLatest
+                    val restartedAfterEnd = !hadStreamFormat && format != null
+                    hadStreamFormat = format != null
                     if (format != null) {
                         instance.audioPlayer.setVolume(instance.currentPlayerGain)
                     } else {
                         wledAudioSync.reset()
                     }
                     syncWledPlaybackState()
-                    // Stream clear/end/start may be a seek or a handoff, not a new track.
-                    updateClientStatus(instance) { it.copy(playerGain = instance.currentPlayerGain) }
+                    // Stream clear/end/start may be a seek, handoff, or single-track repeat restart.
+                    updateClientStatus(instance) { existing ->
+                        val nowUs = ClockSync.localMicros()
+                        if (restartedAfterEnd && progressSessionActive) {
+                            progressTracker.onStreamRestartedAtEnd(nowUs)
+                        }
+                        existing.copy(playerGain = instance.currentPlayerGain).withProgress(nowUs)
+                    }
                 }
             }
             launch {
@@ -538,10 +549,16 @@ class SendspinRuntime private constructor(private val context: Context) {
             launch {
                 instance.controllerState.collectLatest { controller ->
                     val active = controller?.supportedCommands?.toSet() ?: emptySet()
-                    updateClientStatus(instance) {
-                        it.copy(
-                            commands = active + it.playerCommands,
+                    val repeat = controller?.repeat?.orNull()?.trim()
+                    updateClientStatus(instance) { existing ->
+                        val nextRepeat = repeat ?: existing.repeatMode
+                        if (repeat != null && progressSessionActive) {
+                            progressTracker.setRepeatMode(repeat)
+                        }
+                        existing.copy(
+                            commands = active + existing.playerCommands,
                             controllerCommands = active,
+                            repeatMode = nextRepeat,
                         )
                     }
                 }
@@ -696,6 +713,13 @@ class SendspinRuntime private constructor(private val context: Context) {
             if (controller is JsonOptional.Present) lastController = controller.value
             val controllerCommands = lastController?.supportedCommands?.toSet()
                 ?: if (controller is JsonOptional.Present) emptySet() else existing.controllerCommands
+            @Suppress("DEPRECATION")
+            val incomingRepeat = lastController?.repeat?.orNull()?.trim()
+                ?: message.metadata.orNull()?.repeat?.orNull()?.trim()
+            val nextRepeat = incomingRepeat ?: existing.repeatMode
+            if (incomingRepeat != null) {
+                progressTracker.setRepeatMode(incomingRepeat)
+            }
             val nextVolume = if (controller is JsonOptional.Present) {
                 val ctrl = controller.value
                 val ctrlVol = ctrl?.volume
@@ -722,6 +746,7 @@ class SendspinRuntime private constructor(private val context: Context) {
                 title = lastMetadata?.title?.orNull().orEmpty(),
                 artist = lastMetadata?.artist?.orNull().orEmpty(),
                 album = lastMetadata?.album?.orNull().orEmpty(),
+                repeatMode = nextRepeat,
                 volume = nextVolume,
                 muted = nextMuted,
                 commands = controllerCommands + existing.playerCommands,
@@ -763,7 +788,7 @@ class SendspinRuntime private constructor(private val context: Context) {
                 existing = existing.copy(
                     title = "", artist = "", album = "", artwork = null,
                     progressMs = 0L, durationMs = 0L, progressUpdatedAtUs = 0L,
-                    playbackSpeed = 0, playing = false, outputPlaying = false, audioError = null,
+                    playbackSpeed = 0, playing = false, repeatMode = "", outputPlaying = false, audioError = null,
                     controllerCommands = emptySet(), commands = existing.playerCommands,
                 )
                 if (active) progressTracker.setGroupPlaybackState(instance.groupPlaybackState.value, ClockSync.localMicros())

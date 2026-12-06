@@ -50,4 +50,39 @@ class ThemedDialogFocusTest {
             controller.pause().stop().destroy()
         }
     }
+
+    @Test
+    fun `dialog list scrollview clips scrolled items inside viewport and scrolls to initially focused track`() {
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val items = (1..20).map { idx ->
+            ThemeDialogItem(
+                title = String.format("%02d. 曲目 %d", idx, idx),
+                subtitle = "歌手 $idx",
+                selected = idx == 15,
+                defaultFocused = idx == 15
+            )
+        }
+        val dialog = ThemedDialogBuilder(controller.get(), Theme.XIUXIAN)
+            .setTitle("播放列表")
+            .setItems(items)
+            .create()
+        try {
+            dialog.show()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+            val playingRow = dialog.itemViews[14]
+            assertSame("Playing track must own initial focus", playingRow, dialog.currentFocus)
+            assertTrue(playingRow.hasFocus())
+
+            val listColumn = playingRow.parent as android.view.ViewGroup
+            val listScroll = listColumn.parent as android.widget.ScrollView
+            assertTrue("Dialog list ScrollView must clip children so upper rows never overflow window", listScroll.clipChildren)
+            assertTrue("Dialog list ScrollView must clip to padding", listScroll.clipToPadding)
+            assertTrue("Long playlist should scroll down to bring playing track into view", listScroll.scrollY > 0)
+        } finally {
+            dialog.dismiss()
+            controller.pause().stop().destroy()
+        }
+    }
 }

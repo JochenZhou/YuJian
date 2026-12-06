@@ -524,17 +524,23 @@ internal class ThemedDialogBuilder(
         val builtItemRows = mutableListOf<View>()
         var explicitFocus: View? = null
         var selectedFocus: View? = null
+        var listScrollView: MaxHeightScrollView? = null
         if (items.isNotEmpty()) {
             val listMaxHeight = (context.resources.displayMetrics.heightPixels * 0.54f).toInt().coerceAtLeast(dp(180))
             val listScroll = MaxHeightScrollView(context, listMaxHeight).apply {
                 isFocusable = false
-                clipChildren = false
-                clipToPadding = false
+                isVerticalScrollBarEnabled = true
+                isVerticalFadingEdgeEnabled = true
+                setFadingEdgeLength(dp(10))
+                // 必须裁剪滚动视口，防止列表向下滚动时顶部元素溢出盖住标题栏甚至超出弹窗窗口
+                clipChildren = true
+                clipToPadding = true
             }
+            listScrollView = listScroll
             val listColumn = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
-                // 给焦点放大保留充足边缘内边距，彻底杜绝裁剪
-                setPadding(dp(7), dp(5), dp(7), dp(5))
+                // 给焦点放大（1.02x）保留充足边缘内边距，既不被 ScrollView 裁切又避免溢出视口
+                setPadding(dp(8), dp(6), dp(8), dp(6))
                 clipChildren = false
                 clipToPadding = false
             }
@@ -633,11 +639,40 @@ internal class ThemedDialogBuilder(
             setLayout(min(widthLimit, maxAllowed).coerceAtLeast(dp(260)), ViewGroup.LayoutParams.WRAP_CONTENT)
         }
 
+        val hasPreferredFocus = explicitFocus != null || selectedFocus != null
         val initial = focusTarget ?: dialog.positiveButton ?: dialog.negativeButton ?: dialog.neutralButton
         initial?.post {
             // Window attachment may already focus the first action row before this callback.
-            if (!initial.hasFocus() && (explicitFocus != null || card.findFocus() == null)) {
+            if (!initial.hasFocus() && (hasPreferredFocus || card.findFocus() == null)) {
                 initial.requestFocus()
+            }
+            val scroll = listScrollView
+            if (scroll != null && initial in builtItemRows) {
+                val scrollToInitial = {
+                    val scrollHeight = scroll.height
+                    val rowTop = initial.top + ((initial.parent as? View)?.top ?: 0)
+                    val targetY = if (scrollHeight > 0) {
+                        (rowTop - (scrollHeight - initial.height) / 2).coerceAtLeast(0)
+                    } else {
+                        rowTop.coerceAtLeast(0)
+                    }
+                    scroll.scrollTo(0, targetY)
+                }
+                if (scroll.height > 0 && initial.height > 0) {
+                    scrollToInitial()
+                } else {
+                    scroll.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
+                        override fun onLayoutChange(
+                            v: View?, left: Int, top: Int, right: Int, bottom: Int,
+                            oldLeft: Int, oldTop: Int, oldRight: Int, oldBottom: Int
+                        ) {
+                            if (scroll.height > 0 && initial.height > 0) {
+                                scroll.removeOnLayoutChangeListener(this)
+                                scrollToInitial()
+                            }
+                        }
+                    })
+                }
             }
         }
         return dialog

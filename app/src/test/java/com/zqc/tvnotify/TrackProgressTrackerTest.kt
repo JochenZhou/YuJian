@@ -253,4 +253,33 @@ class TrackProgressTrackerTest {
         assertEquals(5_000L, sample.progressMs)
         assertEquals(0, sample.playbackSpeed)
     }
+
+    @Test fun repeatOneWrapsProgressInsteadOfStickingAtFinalSecond() {
+        tracker.setRepeatMode("one")
+        tracker.update(metadata(localTimeUs = 1_000_000L, progressMs = 240_000L, durationMs = 245_000L), 1_000_000L)
+        assertEquals(244_000L, tracker.snapshot(5_000_000L).progressMs)
+        // Crosses track end -> wraps cleanly to 0:02 on the next loop instead of clamping at 245_000ms
+        assertEquals(2_000L, tracker.snapshot(8_000_000L).progressMs)
+        // Multiple loops stay synchronized
+        assertEquals(12_000L, tracker.snapshot(263_000_000L).progressMs)
+
+        // Pausing after loop freezes at the wrapped position
+        tracker.setGroupPlaybackState(GroupPlaybackState.PAUSED, 263_000_000L)
+        assertEquals(12_000L, tracker.snapshot(300_000_000L).progressMs)
+    }
+
+    @Test fun repeatOneAliasAndStreamRestartAtEndResetProgressToStart() {
+        assertTrue(TrackProgressTracker.isRepeatOneMode("one"))
+        assertTrue(TrackProgressTracker.isRepeatOneMode("repeat_one"))
+        assertFalse(TrackProgressTracker.isRepeatOneMode("all"))
+        assertFalse(TrackProgressTracker.isRepeatOneMode("off"))
+
+        // Even if server omits repeat mode, restarting audio stream at the end of track re-anchors to 0:00
+        tracker.setRepeatMode("")
+        tracker.update(metadata(localTimeUs = 1_000_000L, progressMs = 244_000L, durationMs = 245_000L), 1_000_000L)
+        assertEquals(245_000L, tracker.snapshot(5_000_000L).progressMs)
+        assertTrue(tracker.onStreamRestartedAtEnd(5_000_000L))
+        assertEquals(0L, tracker.snapshot(5_000_000L).progressMs)
+        assertEquals(3_000L, tracker.snapshot(8_000_000L).progressMs)
+    }
 }
